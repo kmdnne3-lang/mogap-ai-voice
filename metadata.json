@@ -1,0 +1,6 @@
+{
+  "name": "Mogap AI Voice",
+  "description": "تبدیل رایگان و نامحدود متن فارسی و انگلیسی به صدای طبیعی با هوش مصنوعی، بدون نیاز به ثبت‌نام و با قابلیت دانلود مستقیم.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

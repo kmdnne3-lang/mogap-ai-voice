@@ -1,0 +1,267 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    function isSignedIn() { return request.auth != null; }
+    function isOwner(userId) { return isSignedIn() && request.auth.uid == userId; }
+    function isBootstrappedAdmin() {
+      return isSignedIn() &&
+             'email' in request.auth.token &&
+             request.auth.token.email == 'mijbgu8@gmail.com' &&
+             'email_verified' in request.auth.token &&
+             request.auth.token.email_verified == true;
+    }
+    function isAdmin() {
+      return isSignedIn() && (
+        isBootstrappedAdmin() ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // --- Schema Validators ---
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+             data.email is string && data.email.size() <= 200 &&
+             (!('photoUrl' in data) || data.photoUrl == null || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
+             data.plan in ['free', 'pro', 'studio'] &&
+             data.role in ['user', 'admin'] &&
+             data.credits is int && data.credits >= 0 && data.credits <= 100000000 &&
+             data.dailyLimit is int && data.dailyLimit >= 1 && data.dailyLimit <= 100000 &&
+             data.dailyUsed is int && data.dailyUsed >= 0 && data.dailyUsed <= 100000 &&
+             data.totalConversions is int && data.totalConversions >= 0 && data.totalConversions <= 10000000 &&
+             data.totalCharsProcessed is int && data.totalCharsProcessed >= 0 && data.totalCharsProcessed <= 1000000000 &&
+             data.lastUsageDate is string && data.lastUsageDate.size() <= 16 &&
+             data.blocked is bool &&
+             data.preferredLang in ['fa', 'en'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAudioRecord(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 12000 &&
+             data.detectedLanguage in ['fa', 'en', 'mixed'] &&
+             data.voiceId is string && data.voiceId.size() >= 1 && data.voiceId.size() <= 64 &&
+             data.voiceLabel is string && data.voiceLabel.size() >= 1 && data.voiceLabel.size() <= 80 &&
+             data.toneId is string && data.toneId.size() >= 1 && data.toneId.size() <= 40 &&
+             data.speed is number && data.speed >= 0.5 && data.speed <= 2.0 &&
+             data.pitch is number && data.pitch >= 0.5 && data.pitch <= 2.0 &&
+             data.volume is number && data.volume >= 0.1 && data.volume <= 1.5 &&
+             data.pauseMs is int && data.pauseMs >= 0 && data.pauseMs <= 3000 &&
+             data.provider in ['gemini_tts', 'elevenlabs', 'openai_tts', 'custom_rest'] &&
+             data.durationMs is int && data.durationMs >= 0 && data.durationMs <= 86400000 &&
+             data.fileSizeBytes is int && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 200000000 &&
+             data.format in ['wav', 'mp3'] &&
+             (!('versionGroupId' in data) || data.versionGroupId == null || (data.versionGroupId is string && data.versionGroupId.size() <= 80)) &&
+             data.versionNumber is int && data.versionNumber >= 1 && data.versionNumber <= 20 &&
+             data.localFileName is string && data.localFileName.size() <= 180 &&
+             data.status in ['completed', 'stopped', 'error'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAppConfig(data) {
+      return data.defaultProvider in ['gemini_tts', 'elevenlabs', 'openai_tts', 'custom_rest'] &&
+             data.geminiTtsEnabled is bool &&
+             data.smartDirectorEnabled is bool &&
+             data.longTextSplitEnabled is bool &&
+             data.multiVersionEnabled is bool &&
+             data.mp3ExportEnabled is bool &&
+             data.freePlanCredits is int && data.freePlanCredits >= 0 && data.freePlanCredits <= 10000000 &&
+             data.freeDailyLimit is int && data.freeDailyLimit >= 1 && data.freeDailyLimit <= 100000 &&
+             data.proPlanCredits is int && data.proPlanCredits >= 0 && data.proPlanCredits <= 10000000 &&
+             data.proDailyLimit is int && data.proDailyLimit >= 1 && data.proDailyLimit <= 100000 &&
+             data.studioPlanCredits is int && data.studioPlanCredits >= 0 && data.studioPlanCredits <= 10000000 &&
+             data.studioDailyLimit is int && data.studioDailyLimit >= 1 && data.studioDailyLimit <= 100000 &&
+             data.creditsPer100Chars is int && data.creditsPer100Chars >= 1 && data.creditsPer100Chars <= 1000 &&
+             data.maintenanceMode is bool &&
+             (!('customEndpointUrl' in data) || data.customEndpointUrl == null || (data.customEndpointUrl is string && data.customEndpointUrl.size() <= 300)) &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidProviderSecret(data) {
+      return data.providerId is string && data.providerId.size() >= 1 && data.providerId.size() <= 64 &&
+             data.apiKey is string && data.apiKey.size() <= 512 &&
+             data.baseUrl is string && data.baseUrl.size() <= 300 &&
+             data.modelName is string && data.modelName.size() <= 120 &&
+             data.enabled is bool &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidUsageLog(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.userEmail is string && data.userEmail.size() <= 200 &&
+             data.provider in ['gemini_tts', 'elevenlabs', 'openai_tts', 'custom_rest'] &&
+             data.charCount is int && data.charCount >= 0 && data.charCount <= 100000 &&
+             data.creditsUsed is int && data.creditsUsed >= 0 && data.creditsUsed <= 100000 &&
+             data.durationMs is int && data.durationMs >= 0 && data.durationMs <= 86400000 &&
+             data.voiceId is string && data.voiceId.size() <= 64 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidErrorLog(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.userEmail is string && data.userEmail.size() <= 200 &&
+             data.source is string && data.source.size() >= 1 && data.source.size() <= 80 &&
+             data.message is string && data.message.size() >= 1 && data.message.size() <= 1000 &&
+             data.provider is string && data.provider.size() <= 64 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    // --- Collection Rules ---
+
+    // Trusted Admin Registry (read own or admin; client write denied)
+    match /admins/{userId} {
+      allow get: if isOwner(userId) || isAdmin();
+      allow list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // Users Collection (PII isolated to owner or admin)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidId(userId) &&
+                       isOwner(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'email', 'plan', 'role', 'credits', 'dailyLimit', 'dailyUsed', 'totalConversions', 'totalCharsProcessed', 'lastUsageDate', 'blocked', 'preferredLang', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'photoUrl', 'plan', 'role', 'credits', 'dailyLimit', 'dailyUsed', 'totalConversions', 'totalCharsProcessed', 'lastUsageDate', 'blocked', 'preferredLang', 'createdAt', 'updatedAt']) &&
+                       (incoming().role == 'user' || (incoming().role == 'admin' && isBootstrappedAdmin())) &&
+                       incoming().plan == 'free' &&
+                       incoming().credits == 1500 &&
+                       incoming().dailyLimit == 25 &&
+                       incoming().dailyUsed == 0 &&
+                       incoming().totalConversions == 0 &&
+                       incoming().totalCharsProcessed == 0 &&
+                       incoming().blocked == false;
+
+      allow update: if isValidId(userId) &&
+                       isSignedIn() &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt && (
+                         isAdmin() ||
+                         (
+                           isOwner(userId) &&
+                           incoming().role == existing().role &&
+                           incoming().plan == existing().plan &&
+                           incoming().blocked == existing().blocked &&
+                           incoming().dailyLimit == existing().dailyLimit &&
+                           (
+                             // Action: Profile & language preference update
+                             incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'preferredLang', 'updatedAt']) ||
+                             // Action: Deduct credits & record conversion usage (non-blocked only)
+                             (
+                               existing().blocked == false &&
+                               incoming().credits <= existing().credits &&
+                               incoming().totalConversions >= existing().totalConversions &&
+                               incoming().totalCharsProcessed >= existing().totalCharsProcessed &&
+                               incoming().dailyUsed <= existing().dailyLimit &&
+                               incoming().diff(existing()).affectedKeys().hasOnly(['credits', 'dailyUsed', 'totalConversions', 'totalCharsProcessed', 'lastUsageDate', 'updatedAt'])
+                             )
+                           )
+                         )
+                       );
+
+      allow delete: if isValidId(userId) && isAdmin();
+
+      // User Audio History Subcollection
+      match /audio_records/{recordId} {
+        allow get: if isValidId(userId) && isValidId(recordId) && (isOwner(userId) || isAdmin());
+        allow list: if isOwner(userId) || isAdmin();
+
+        allow create: if isValidId(userId) &&
+                         isValidId(recordId) &&
+                         isOwner(userId) &&
+                         isValidAudioRecord(incoming()) &&
+                         incoming().userId == userId &&
+                         incoming().keys().hasAll(['userId', 'title', 'text', 'detectedLanguage', 'voiceId', 'voiceLabel', 'toneId', 'speed', 'pitch', 'volume', 'pauseMs', 'provider', 'durationMs', 'fileSizeBytes', 'format', 'versionNumber', 'localFileName', 'status', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'title', 'text', 'detectedLanguage', 'voiceId', 'voiceLabel', 'toneId', 'speed', 'pitch', 'volume', 'pauseMs', 'provider', 'durationMs', 'fileSizeBytes', 'format', 'versionGroupId', 'versionNumber', 'localFileName', 'status', 'createdAt', 'updatedAt']);
+
+        allow update: if isValidId(userId) &&
+                         isValidId(recordId) &&
+                         isSignedIn() &&
+                         isValidAudioRecord(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt && (
+                           isAdmin() ||
+                           (
+                             isOwner(userId) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['title', 'format', 'localFileName', 'fileSizeBytes', 'durationMs', 'status', 'updatedAt'])
+                           )
+                         );
+
+        allow delete: if isValidId(userId) && isValidId(recordId) && (isOwner(userId) || isAdmin());
+      }
+    }
+
+    // Global App Configuration (readable by signed-in users, writable only by admin)
+    match /app_config/{configId} {
+      allow get: if isValidId(configId) && isSignedIn();
+      allow list: if isAdmin();
+      allow create: if isValidId(configId) &&
+                       isAdmin() &&
+                       isValidAppConfig(incoming()) &&
+                       incoming().keys().hasAll(['defaultProvider', 'geminiTtsEnabled', 'smartDirectorEnabled', 'longTextSplitEnabled', 'multiVersionEnabled', 'mp3ExportEnabled', 'freePlanCredits', 'freeDailyLimit', 'proPlanCredits', 'proDailyLimit', 'studioPlanCredits', 'studioDailyLimit', 'creditsPer100Chars', 'maintenanceMode', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['defaultProvider', 'geminiTtsEnabled', 'smartDirectorEnabled', 'longTextSplitEnabled', 'multiVersionEnabled', 'mp3ExportEnabled', 'freePlanCredits', 'freeDailyLimit', 'proPlanCredits', 'proDailyLimit', 'studioPlanCredits', 'studioDailyLimit', 'creditsPer100Chars', 'maintenanceMode', 'customEndpointUrl', 'updatedAt']);
+      allow update: if isValidId(configId) &&
+                       isAdmin() &&
+                       isValidAppConfig(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['defaultProvider', 'geminiTtsEnabled', 'smartDirectorEnabled', 'longTextSplitEnabled', 'multiVersionEnabled', 'mp3ExportEnabled', 'freePlanCredits', 'freeDailyLimit', 'proPlanCredits', 'proDailyLimit', 'studioPlanCredits', 'studioDailyLimit', 'creditsPer100Chars', 'maintenanceMode', 'customEndpointUrl', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // Admin-only External TTS Provider API Keys
+    match /admin_secrets/{providerId} {
+      allow get: if isValidId(providerId) && isAdmin();
+      allow list: if isAdmin();
+      allow create, update: if isValidId(providerId) &&
+                               isAdmin() &&
+                               isValidProviderSecret(incoming()) &&
+                               incoming().providerId == providerId &&
+                               incoming().keys().hasAll(['providerId', 'apiKey', 'baseUrl', 'modelName', 'enabled', 'updatedAt']) &&
+                               incoming().keys().hasOnly(['providerId', 'apiKey', 'baseUrl', 'modelName', 'enabled', 'updatedAt']);
+      allow delete: if isValidId(providerId) && isAdmin();
+    }
+
+    // Usage Logs (users create own events; only admin can read/list/delete)
+    match /usage_logs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(logId) &&
+                       isSignedIn() &&
+                       isValidUsageLog(incoming()) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'userEmail', 'provider', 'charCount', 'creditsUsed', 'durationMs', 'voiceId', 'createdAt']) &&
+                       incoming().keys().hasOnly(['userId', 'userEmail', 'provider', 'charCount', 'creditsUsed', 'durationMs', 'voiceId', 'createdAt']);
+      allow update, delete: if isValidId(logId) && isAdmin();
+    }
+
+    // Error Logs (users submit own error reports; only admin can read/list/delete)
+    match /error_logs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(logId) &&
+                       isSignedIn() &&
+                       isValidErrorLog(incoming()) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'userEmail', 'source', 'message', 'provider', 'createdAt']) &&
+                       incoming().keys().hasOnly(['userId', 'userEmail', 'source', 'message', 'provider', 'createdAt']);
+      allow update, delete: if isValidId(logId) && isAdmin();
+    }
+  }
+}
